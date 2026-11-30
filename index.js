@@ -64,27 +64,35 @@ async function runTool(name, a, id) {
   }
 }
 
-const PROVIDERS = [
-  { name: 'mistral', url: 'https://api.mistral.ai/v1/chat/completions', key: () => E.MISTRAL_API_KEY, model: 'mistral-large-latest' },
-  { name: 'groq', url: 'https://api.groq.com/openai/v1/chat/completions', key: () => E.GROQ_API_KEY, model: 'openai/gpt-oss-120b' },
-];
+const GROQ = 'https://api.groq.com/openai/v1/chat/completions';
+const MODELS = (E.GROQ_MODELS || 'openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b').split(',');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function llm(messages) {
   let last;
-  for (const p of PROVIDERS) {
-    if (!p.key()) continue;
-    try {
-      const r = await fetch(p.url, {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + p.key(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: p.model, messages, tools: TOOLS, tool_choice: 'auto', temperature: 0.3 }),
-        signal: AbortSignal.timeout(45000),
-      });
-      if (!r.ok) { last = p.name + ' ' + r.status; continue; }
-      const j = await r.json();
-      if (j.choices && j.choices[0]) return j.choices[0].message;
-      last = p.name + ' empty';
-    } catch (e) { last = p.name + ' ' + e.message; }
+  for (let round = 0; round < 3; round++) {
+    let wait = 0;
+    for (const model of MODELS) {
+      try {
+        const r = await fetch(GROQ, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + E.GROQ_API_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model, messages, tools: TOOLS, tool_choice: 'auto', temperature: 0.3 }),
+          signal: AbortSignal.timeout(45000),
+        });
+        if (r.status === 429) {
+          const ra = Number(r.headers.get('retry-after')) || 8;
+          wait = wait ? Math.min(wait, ra) : ra;
+          last = model + ' 429';
+          continue;
+        }
+        if (!r.ok) { last = model + ' ' + r.status + ' ' + (await r.text()).slice(0, 120); continue; }
+        const j = await r.json();
+        if (j.choices && j.choices[0]) return j.choices[0].message;
+        last = model + ' empty';
+      } catch (e) { last = model + ' ' + e.message; }
+    }
+    if (wait) await sleep(Math.min(wait, 20) * 1000);
   }
   throw new Error('llm failed: ' + last);
 }
@@ -97,7 +105,9 @@ function sys() {
   const t = today();
   const TODAY = `${t.weekday}, ${t.year}-${t.month}-${t.day}`;
   const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', hour12: false }).format(new Date()));
-  return PROMPT.replace('${TODAY}', TODAY) + `\n\nThe current time in Cairo is hour ${hour}. Never greet with "good morning" unless it is between 5 and 11, "good evening" between 17 and 23; otherwise use a neutral greeting. Never assume or invent the patient's name; use only a name returned by check_account or the patient himself.`;
+  const days = [];
+  for (let i = 0; i < 15; i++) { const d = new Date(Date.now() + i * 86400000); days.push(new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', weekday: 'long', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)); }
+  return PROMPT.replace('${TODAY}', TODAY) + '\n\nCALENDAR (use exactly these weekday/date pairs, never compute weekdays yourself): ' + days.join('; ') + '. Slot times: 1=4pm, 2=6pm, 3=8pm, 4=10pm (evening, never say morning).' + `\n\nThe current time in Cairo is hour ${hour}. Never greet with "good morning" unless it is between 5 and 11, "good evening" between 17 and 23; otherwise use a neutral greeting. Never assume or invent the patient's name; use only a name returned by check_account or the patient himself.`;
 }
 
 async function tg(method, body) {
@@ -126,6 +136,7 @@ async function handle(msg) {
           let args = {};
           try { args = JSON.parse(c.function.arguments || '{}'); } catch {}
           const res = await runTool(c.function.name, args, id);
+          console.log('TOOL', c.function.name, c.function.name === 'submit_answer' ? '' : JSON.stringify(args), res.slice(0, 160));
           work.push({ role: 'tool', tool_call_id: c.id, name: c.function.name, content: res });
         }
         continue;
@@ -133,6 +144,7 @@ async function handle(msg) {
       out = typeof m.content === 'string' ? m.content : '';
       break;
     }
+    out = out.replace(/(\.|…|-|_){4,}/g, '.').replace(/(.{8,}?)\1{1,}/gs, '$1').trim();
     if (!out) out = 'عذرًا، ممكن تعيد رسالتك؟ / Sorry, could you repeat that?';
     // keep only plain user/assistant turns in memory (no passwords in tool results)
     h.push({ role: 'assistant', content: out });
