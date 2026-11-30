@@ -251,6 +251,11 @@ async function fastPath(id, text, en) {
   }
   if (/(مواعيد\s*(العمل|الشغل|الفتح)|ساعات\s*(العمل|الشغل)|بتفتحوا|بتفتح|opening\s*hours|working\s*hours|business\s*hours|what\s*time\s*do\s*you\s*open|horaires)/i.test(t))
     return en ? 'We are open every day from 4 pm to 12 am. Appointments are 2 hours each: 4-6 pm, 6-8 pm, 8-10 pm and 10 pm-12 am.' : 'نعمل يوميًا من الساعة ٤ مساءً حتى ١٢ منتصف الليل، والمواعيد كل واحد منها ساعتان: ٤-٦ م، ٦-٨ م، ٨-١٠ م، و١٠ م-١٢ ص. هل تريد حجز موعد؟';
+  if (/(الاقسام|الأقسام|اقسام|أقسام|التخصصات|departments?|services|specialt|départements)/i.test(t) && !/(احجز|حجز|book|موعد)/i.test(t)) {
+    try { const j = JSON.parse(await site('GET', '/departments')); if (Array.isArray(j.data) && j.data.length) {
+      const rows = j.data.map((d, i) => `${i + 1}) ${d.name}`);
+      return (en ? 'Our departments:\n' : 'أقسامنا:\n') + rows.join('\n') + (en ? '\nWould you like to book an appointment?' : '\nهل تريد حجز موعد؟'); } } catch {}
+  }
   return null;
 }
 const BOOKWORD = /(تم\s*(?:تأكيد\s*)?(?:ال)?حجز|تم\s*(?:ال)?إلغاء|تم\s*الغاء|تم\s*تأكيد|has been (?:booked|confirmed|cancel)|is (?:booked|confirmed|cancel)|successfully (?:booked|cancel)|réservé|annulé)/i;
