@@ -166,16 +166,21 @@ async function authFlow(chat, id, text, en0) {
   // returns reply string, or null to let the LLM handle
   let s = st.get(chat);
   const t = norm(text);
+  const neg = /(ليس|مش|ماعنديش|معنديش|ما\s*عندي|عنديش|لا\s*(?:يوجد|املك|عندي)|مفيش|(^|\s)(لا|لأ)(\s|$)|(^|\s)(no|nope|non)(\s|$)|don'?t|not have|haven'?t|pas de|jamais|aucun)/i.test(t);
+  const reg = /(انشاء|إنشاء|جديد|اعمل|اعملي|سجل\s*(?!دخول)|تسجيل\s*(?!دخول)|register|sign\s?up|create|new|inscri|nouveau)/i.test(t);
+  const login = /(تسجيل\s*دخول|سجل\s*دخول|دخول|عندي\s*حساب|لدي\s*حساب|عندى\s*حساب|login|log\s?in|sign\s?in|connect|already|yes|نعم|ايوه|أيوه|اه\b)/i.test(t);
   if (!s) {
     const p = await me(id);
     if (p) return null;
-    const neg = /(ليس|مش|ماعنديش|ما\s*عندي|لا\s*(?:يوجد|املك)|مفيش|\bno\b|don'?t|not have|haven'?t|pas de|jamais)/i.test(t);
-    const reg = /(انشاء|إنشاء|جديد|اعمل|اعملي|سجل\s*(?!دخول)|تسجيل\s*(?!دخول)|register|sign\s?up|create|new|inscri|nouveau)/i.test(t);
-    const login = /(تسجيل\s*دخول|سجل\s*دخول|دخول|عندي\s*حساب|لدي\s*حساب|عندى\s*حساب|login|log\s?in|sign\s?in|connect|already|yes|نعم|ايوه|أيوه|اه\b)/i.test(t);
-    if (reg || (neg && /حساب|account|compte/i.test(t))) { st.set(chat, { mode: 'reg', f: {}, en }); s = st.get(chat); if (!/\d{9}/.test(t) ) return L('reg', en); }
+    if (reg || (neg && /حساب|account|compte/i.test(t))) { st.set(chat, { mode: 'reg', f: {}, en }); s = st.get(chat); if (!/\d{9}/.test(t)) return L('reg', en); }
     else if (login) { st.set(chat, { mode: 'login', f: {}, en }); s = st.get(chat); if (!/\d{9}/.test(t)) return L('login', en); }
-    else if ((hist.get(chat) || []).length === 0) return L('open', en);
+    else if ((hist.get(chat) || []).length === 0) { st.set(chat, { mode: 'ask', f: {}, en }); return L('open', en); }
     else return null;
+  }
+  if (s.mode === 'ask') {
+    if (login && !neg) { st.set(chat, { mode: 'login', f: {}, en }); s = st.get(chat); if (!/\d{9}/.test(t)) return L('login', en); }
+    else if (neg || reg) { st.set(chat, { mode: 'reg', f: {}, en }); s = st.get(chat); if (!/\d{9}/.test(t)) return L('reg', en); }
+    else { st.delete(chat); return null; }
   }
   const f = s.f;
   if (s.mode === 'confirm') {
@@ -287,8 +292,7 @@ async function handle(msg) {
           let args = {};
           try { args = JSON.parse(c.function.arguments || '{}'); } catch {}
           let res;
-          if (['start_registration', 'start_login', 'submit_answer'].includes(c.function.name)) res = JSON.stringify({ error: 'Not available. Registration and login are handled automatically. Tell the patient to send the details again.' });
-          else res = await runTool(c.function.name, args, id);
+          res = await runTool(c.function.name, args, id);
           if (!/"error"/.test(res.slice(0, 40))) did.add(c.function.name);
           console.log('TOOL', c.function.name, JSON.stringify(args), res.slice(0, 160));
           work.push({ role: 'tool', tool_call_id: c.id, name: c.function.name, content: res });
